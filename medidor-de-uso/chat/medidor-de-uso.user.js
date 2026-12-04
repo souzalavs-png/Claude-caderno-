@@ -585,7 +585,16 @@
         conversa: c || null, erro: x.erro, semana: x.semana, diag: x.diag,
       }, null, 2);
       const marcar = () => { b.textContent = 'Copiado ✓'; };
-      if (navigator.clipboard) navigator.clipboard.writeText(texto).then(marcar, () => { window.prompt('Copie o diagnóstico:', texto); });
+      let ok = false;
+      try {
+        const area = el('textarea', { position: 'fixed', top: '0', left: '0', opacity: '0' });
+        area.value = texto;
+        document.body.appendChild(area); area.select();
+        ok = document.execCommand('copy');
+        area.remove();
+      } catch {}
+      if (ok) marcar();
+      else if (navigator.clipboard) navigator.clipboard.writeText(texto).then(marcar, () => { window.prompt('Copie o diagnóstico:', texto); });
       else window.prompt('Copie o diagnóstico:', texto);
     }));
     botoes.append(botao('Fechar', () => { aberto = false; desenhar(); }));

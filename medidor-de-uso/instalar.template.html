@@ -182,7 +182,18 @@ ul.avisos li{margin:0 0 8px}
   const copiar = (botao, texto, reserva, rotulo) => {
     botao.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(texto());
+        // Primeiro o jeito antigo (funciona mesmo com gravador de tela tirando o foco), depois o novo
+        const t = texto();
+        let ok = false;
+        try {
+          const area = document.createElement('textarea');
+          area.value = t; area.setAttribute('readonly', '');
+          Object.assign(area.style, { position: 'fixed', top: '0', left: '0', opacity: '0' });
+          document.body.appendChild(area); area.select(); area.setSelectionRange(0, t.length);
+          ok = document.execCommand('copy');
+          area.remove();
+        } catch {}
+        if (!ok) await navigator.clipboard.writeText(t);
         botao.textContent = 'Copiado ✓';
         botao.classList.add('ok');
         setTimeout(() => { botao.textContent = rotulo; botao.classList.remove('ok'); }, 2500);
