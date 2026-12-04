@@ -4,7 +4,9 @@ Mostra, sozinho, quanto cada conversa/sessão gastou do **limite semanal** e qua
 
 | Onde | Peça | Precisão |
 | --- | --- | --- |
-| Chat no navegador (PC, Mac, celular) | `chat/medidor-de-uso.user.js` | % semanal: real (medidor oficial). Tokens: estimativa |
+| Chat no navegador, **sem extensão** (PC, Android, iPhone) | favorito mágico: `instalar.html` (gerado por `chat/gerar-favorito.js`) | % semanal: real. Tokens: estimativa |
+| Chat no navegador, com Tampermonkey | `chat/medidor-de-uso.user.js` | igual, e liga sozinho |
+| Chat em qualquer lugar (inclusive app) | instrução nas Preferências pessoais (está em `instalar.html`) | só estimativa de tokens |
 | Claude Code e Cowork | `code-cowork/` (plugin) | % semanal e tokens: reais |
 | Apps do Claude (Chat no app) | não dá | os apps não aceitam complementos |
 

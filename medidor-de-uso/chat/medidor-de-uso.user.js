@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Medidor de uso do Claude (Chat)
 // @namespace    medidor-de-uso
-// @version      0.1.1
+// @version      0.2.0
 // @description  Mostra quanto cada conversa do claude.ai gastou do limite semanal, mais uma estimativa de tokens.
 // @match        https://claude.ai/*
 // @run-at       document-start
@@ -11,11 +11,15 @@
 
 (() => {
   'use strict';
-  if (window.__medidorDeUso) return;
+  // Tocou no favorito de novo com o medidor já ligado: só abre os detalhes.
+  if (window.__medidorDeUso) {
+    if (typeof window.__medidorDeUsoAbrir === 'function') window.__medidorDeUsoAbrir();
+    return;
+  }
   window.__medidorDeUso = true;
 
   // ---------------- ajustes ----------------
-  const VERSAO = '0.1.1';
+  const VERSAO = '0.2.0';
   const CHAVE = 'medidor-de-uso:v1';
   const CHARS_POR_TOKEN = 3.5; // estimativa: o Chat não informa tokens de verdade
   const LEITURAS_POS_RESPOSTA = [1500, 7000]; // ms: o servidor às vezes atualiza o uso com atraso
@@ -188,6 +192,9 @@
   // ---------------- escuta as mensagens enviadas ----------------
   const ROTA = /\/api\/organizations\/([^/]+)\/chat_conversations\/([^/?]+)\/(completion|retry_completion)(?:[?#]|$)/;
   const pendentes = {}; // conv -> promessa com os caracteres de entrada
+  const vistos = new Map(); // endereço completo -> quando o espião de envios viu
+  let respostasNoAr = 0;
+  const absoluto = u => { try { return new URL(u, location.href).href; } catch { return u; } };
 
   window.fetch = async function (entrada, opcoes) {
     let url = '';
@@ -198,6 +205,7 @@
     if (!m) return fetchOriginal(entrada, opcoes);
 
     const [, org, conv] = m;
+    vistos.set(absoluto(url), Date.now());
     try {
       const d = carregar();
       d.org = org;
@@ -219,7 +227,14 @@
     })();
     medir(org, conv, 'antes');
 
-    const res = await fetchOriginal(entrada, opcoes);
+    respostasNoAr++;
+    let res;
+    try {
+      res = await fetchOriginal(entrada, opcoes);
+    } catch (e) {
+      respostasNoAr--;
+      throw e;
+    }
     try {
       if (res.ok && res.body) {
         const copia = res.clone();
@@ -233,9 +248,13 @@
           c.t = Date.now();
           salvar(d);
           LEITURAS_POS_RESPOSTA.forEach(ms => setTimeout(() => medir(org, conv, 'depois'), ms));
-        });
+        }).finally(() => { respostasNoAr--; });
+      } else {
+        respostasNoAr--;
       }
-    } catch {}
+    } catch {
+      respostasNoAr--;
+    }
     return res;
   };
 
@@ -329,7 +348,7 @@
 
     let texto;
     if (d.erro && !d.semana) texto = '📊 não consegui ler o uso (toque)';
-    else if (c) texto = `📊 Esta conversa: ${fmtPct(c.gasto, d)} da semana · ~${fmtTokens(c.tokens)} tokens${semanaPct ? ` · semana toda: ${semanaPct}` : ''}`;
+    else if (c) texto = `📊 Esta conversa: ${fmtPct(c.gasto, d)} da semana${c.tokens ? ` · ~${fmtTokens(c.tokens)} tokens` : ''}${semanaPct ? ` · semana toda: ${semanaPct}` : ''}`;
     else if (semanaPct) texto = `📊 Semana toda: ${semanaPct}`;
     else texto = '📊 medidor ligado';
     selo.textContent = texto;
@@ -382,6 +401,36 @@
       console.warn('[medidor-de-uso]', e);
     }
   }, 800);
+
+  // Plano B: se o site enviar a mensagem por um caminho que o espião não pegou,
+  // o navegador avisa quando a resposta termina e a gente mede igual (sem tokens).
+  try {
+    new PerformanceObserver(lista => {
+      for (const entrada of lista.getEntries()) {
+        const m = ROTA.exec(entrada.name);
+        if (!m) continue;
+        const nome = absoluto(entrada.name);
+        if (vistos.has(nome)) { vistos.delete(nome); continue; }
+        const [, org, conv] = m;
+        const d = carregar();
+        conversa(d, conv).t = Date.now();
+        salvar(d);
+        LEITURAS_POS_RESPOSTA.forEach(ms => setTimeout(() => medir(org, conv, 'depois'), ms));
+      }
+    }).observe({ type: 'resource', buffered: false });
+  } catch {}
+
+  // De minuto em minuto (com a aba aberta e sem resposta no ar) atualiza o ponto de partida,
+  // pra gasto de outras pessoas/abas não cair na próxima conversa.
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' || respostasNoAr > 0) return;
+    const ultima = (carregar().semana || {}).t || 0;
+    if (Date.now() - ultima < 55 * 1000) return;
+    const org = orgAtual();
+    if (org) medir(org, null, 'olhar');
+  }, 60 * 1000);
+
+  window.__medidorDeUsoAbrir = () => { aberto = true; montar(); desenhar(); };
 
   // Ao abrir o site, lê o total da semana uma vez
   const iniciar = () => {
