@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Medidor de uso do Claude (Chat)
 // @namespace    medidor-de-uso
-// @version      0.1.0
+// @version      0.1.1
 // @description  Mostra quanto cada conversa do claude.ai gastou do limite semanal, mais uma estimativa de tokens.
 // @match        https://claude.ai/*
 // @run-at       document-start
@@ -15,6 +15,7 @@
   window.__medidorDeUso = true;
 
   // ---------------- ajustes ----------------
+  const VERSAO = '0.1.1';
   const CHAVE = 'medidor-de-uso:v1';
   const CHARS_POR_TOKEN = 3.5; // estimativa: o Chat não informa tokens de verdade
   const LEITURAS_POS_RESPOSTA = [1500, 7000]; // ms: o servidor às vezes atualiza o uso com atraso
@@ -51,6 +52,21 @@
     const m = /(?:^|;\s*)lastActiveOrg=([^;]+)/.exec(document.cookie);
     return (m && decodeURIComponent(m[1])) || carregar().org || null;
   };
+
+  async function descobrirOrg() {
+    try {
+      const r = await fetchOriginal('/api/organizations', { credentials: 'include' });
+      if (!r.ok) return null;
+      const lista = await r.json();
+      const org = Array.isArray(lista) && lista.length
+        ? (lista.find(o => Array.isArray(o.capabilities) && o.capabilities.includes('chat')) || lista[0]).uuid
+        : null;
+      if (org) { const d = carregar(); d.org = org; salvar(d); }
+      return org || null;
+    } catch {
+      return null;
+    }
+  }
 
   async function lerUso(org) {
     const r = await fetchOriginal(`/api/organizations/${org}/usage`, { credentials: 'include' });
@@ -224,6 +240,8 @@
   };
 
   // ---------------- o selo na tela ----------------
+  // Feito só com createElement + style (sem innerHTML nem <style>), pra nenhuma regra
+  // de segurança do site barrar o desenho.
   const virgula = (n, casas) => n.toFixed(casas).replace('.', ',');
   const fmtPct = (n, d) => {
     if (n <= 0) return `menos de ${d.temDecimal ? '0,1' : '1'}%`;
@@ -242,111 +260,140 @@
     return m ? m[1] : null;
   };
 
+  const el = (tag, estilo, texto) => {
+    const e = document.createElement(tag);
+    Object.assign(e.style, estilo || {});
+    if (texto !== undefined) e.textContent = texto;
+    return e;
+  };
+  const COR = 'rgba(28,28,30,.9)';
+  const DESTAQUE = '#c96442';
+  const celular = () => window.innerWidth < 640;
+
   let raiz, selo, painel, aberto = false;
 
   function montar() {
-    if (raiz || !document.body) return;
-    raiz = document.createElement('div');
-    raiz.id = 'medidor-de-uso';
-    const sombra = raiz.attachShadow({ mode: 'open' });
-    sombra.innerHTML = `
-      <style>
-        :host { all: initial; }
-        .caixa { position: fixed; top: 60px; right: 14px; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
-                 font: 12px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
-        .selo { background: rgba(28,28,30,.88); color: #fff; border-radius: 14px; padding: 5px 11px; cursor: pointer; user-select: none;
-                box-shadow: 0 2px 8px rgba(0,0,0,.25); transition: background .4s, transform .4s; max-width: 72vw; }
-        .selo.novo { background: #c96442; transform: scale(1.05); }
-        .painel { background: rgba(28,28,30,.95); color: #fff; border-radius: 12px; padding: 10px 12px; width: 260px; max-width: 80vw;
-                  box-shadow: 0 4px 16px rgba(0,0,0,.3); display: none; }
-        .painel.aberto { display: block; }
-        .painel p { margin: 0 0 6px; }
-        .painel .fraco { opacity: .65; font-size: 11px; }
-        .painel button { all: unset; cursor: pointer; background: rgba(255,255,255,.12); border-radius: 8px; padding: 4px 8px; margin: 4px 4px 0 0; font-size: 11px; }
-        @media (max-width: 640px) { .caixa { top: 52px; right: 8px; font-size: 11px; } }
-      </style>
-      <div class="caixa">
-        <div class="selo" title="Medidor de uso: toque para detalhes"></div>
-        <div class="painel"></div>
-      </div>`;
-    selo = sombra.querySelector('.selo');
-    painel = sombra.querySelector('.painel');
-    selo.addEventListener('click', () => { aberto = !aberto; desenhar(); });
-    painel.addEventListener('click', ev => {
-      const acao = ev.target && ev.target.dataset && ev.target.dataset.acao;
-      if (!acao) return;
-      const d = carregar();
-      const conv = convDaTela();
-      if (acao === 'zerar' && conv) { delete d.convs[conv]; salvar(d); }
-      if (acao === 'diag') {
-        const texto = JSON.stringify({ versao: '0.1.0', erro: d.erro, temDecimal: d.temDecimal, semana: d.semana, diag: d.diag }, null, 2);
-        navigator.clipboard && navigator.clipboard.writeText(texto);
-        ev.target.textContent = 'Copiado ✓';
-        return;
-      }
-      if (acao === 'fechar') aberto = false;
-      desenhar();
+    if (raiz && raiz.isConnected) return;
+    if (!document.documentElement) return;
+    raiz = el('div', {
+      position: 'fixed', zIndex: '2147483647', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px',
+      fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif', lineHeight: '1.35', pointerEvents: 'none',
     });
+    raiz.id = 'medidor-de-uso';
+    selo = el('div', {
+      background: COR, color: '#fff', borderRadius: '14px', padding: '5px 11px', cursor: 'pointer', userSelect: 'none',
+      boxShadow: '0 2px 8px rgba(0,0,0,.25)', transition: 'background .4s, transform .4s', maxWidth: '72vw', pointerEvents: 'auto',
+    });
+    selo.title = 'Medidor de uso: toque para detalhes';
+    painel = el('div', {
+      background: 'rgba(28,28,30,.96)', color: '#fff', borderRadius: '12px', padding: '10px 12px', width: '260px', maxWidth: '80vw',
+      boxShadow: '0 4px 16px rgba(0,0,0,.3)', display: 'none', pointerEvents: 'auto',
+    });
+    // Sombra: o visual do site não interfere no selo.
+    const sombra = raiz.attachShadow ? raiz.attachShadow({ mode: 'open' }) : raiz;
+    sombra.append(selo, painel);
+    selo.addEventListener('click', () => { aberto = !aberto; desenhar(); });
     document.documentElement.appendChild(raiz);
+    posicionar();
     desenhar();
   }
+
+  function posicionar() {
+    if (!raiz) return;
+    const c = celular();
+    Object.assign(raiz.style, { top: c ? '52px' : '60px', right: c ? '8px' : '14px', fontSize: c ? '11px' : '12px' });
+  }
+  window.addEventListener('resize', posicionar);
+
+  const linhaPainel = (partes, fraco) => {
+    const p = el('p', { margin: '0 0 6px', opacity: fraco ? '.65' : '1', fontSize: fraco ? '11px' : 'inherit' });
+    for (const x of partes) p.append(typeof x === 'string' ? document.createTextNode(x) : x);
+    return p;
+  };
+  const negrito = t => el('b', {}, t);
+  const botao = (texto, acao) => {
+    const b = el('button', {
+      all: 'unset', cursor: 'pointer', background: 'rgba(255,255,255,.14)', borderRadius: '8px', padding: '4px 8px',
+      margin: '4px 4px 0 0', fontSize: '11px', display: 'inline-block',
+    }, texto);
+    b.addEventListener('click', ev => { ev.stopPropagation(); acao(b); });
+    return b;
+  };
 
   function desenhar(destacar) {
     if (!selo) return;
     const d = carregar();
     const conv = convDaTela();
     const c = conv && d.convs[conv];
-    const semana = d.semana ? `semana toda: ${virgula(d.semana.pct, d.temDecimal ? 1 : 0)}%` : null;
+    const semanaPct = d.semana ? `${virgula(d.semana.pct, d.temDecimal ? 1 : 0)}%` : null;
 
     let texto;
     if (d.erro && !d.semana) texto = '📊 não consegui ler o uso (toque)';
-    else if (c) texto = `📊 Esta conversa: ${fmtPct(c.gasto, d)} da semana · ~${fmtTokens(c.tokens)} tokens${semana ? ` · ${semana}` : ''}`;
-    else if (semana) texto = `📊 ${semana[0].toUpperCase()}${semana.slice(1)}`;
+    else if (c) texto = `📊 Esta conversa: ${fmtPct(c.gasto, d)} da semana · ~${fmtTokens(c.tokens)} tokens${semanaPct ? ` · semana toda: ${semanaPct}` : ''}`;
+    else if (semanaPct) texto = `📊 Semana toda: ${semanaPct}`;
     else texto = '📊 medidor ligado';
     selo.textContent = texto;
 
     if (destacar) {
-      selo.classList.add('novo');
-      setTimeout(() => selo.classList.remove('novo'), 1800);
+      selo.style.background = DESTAQUE;
+      selo.style.transform = 'scale(1.05)';
+      setTimeout(() => { selo.style.background = COR; selo.style.transform = 'none'; }, 1800);
     }
 
-    painel.classList.toggle('aberto', aberto);
-    if (aberto) {
-      const zera = d.semana && fmtData(d.semana.zera);
-      const quando = d.semana && new Date(d.semana.t).toLocaleTimeString('pt-BR');
-      painel.innerHTML = `
-        ${c ? `<p><b>Esta conversa</b>: ${fmtPct(c.gasto, d)} do limite semanal</p>
-               <p>Tokens: ~${fmtTokens(c.tokens)} <span class="fraco">(estimativa)</span></p>` : '<p>Nenhuma resposta medida nesta tela ainda.</p>'}
-        ${d.semana ? `<p><b>Semana toda</b>: ${virgula(d.semana.pct, d.temDecimal ? 1 : 0)}%${zera ? ` · zera ${zera}` : ''}</p>` : ''}
-        ${quando ? `<p class="fraco">Última leitura: ${quando}</p>` : ''}
-        ${d.erro ? `<p class="fraco">Problema: ${d.erro}</p>` : ''}
-        <div>
-          ${c ? '<button data-acao="zerar">Zerar esta conversa</button>' : ''}
-          <button data-acao="diag">Copiar diagnóstico</button>
-          <button data-acao="fechar">Fechar</button>
-        </div>`;
+    painel.style.display = aberto ? 'block' : 'none';
+    if (!aberto) return;
+    painel.replaceChildren();
+    if (c) {
+      painel.append(
+        linhaPainel([negrito('Esta conversa'), `: ${fmtPct(c.gasto, d)} do limite semanal`]),
+        linhaPainel([`Tokens: ~${fmtTokens(c.tokens)} `, el('span', { opacity: '.65', fontSize: '11px' }, '(estimativa)')]),
+      );
+    } else {
+      painel.append(linhaPainel(['Nenhuma resposta medida nesta tela ainda.']));
     }
+    if (d.semana) {
+      const zera = fmtData(d.semana.zera);
+      painel.append(linhaPainel([negrito('Semana toda'), `: ${semanaPct}${zera ? ` · zera ${zera}` : ''}`]));
+      painel.append(linhaPainel([`Última leitura: ${new Date(d.semana.t).toLocaleTimeString('pt-BR')}`], true));
+    }
+    if (d.erro) painel.append(linhaPainel([`Problema: ${d.erro}`], true));
+    const botoes = el('div');
+    if (c) botoes.append(botao('Zerar esta conversa', () => { const x = carregar(); delete x.convs[conv]; salvar(x); desenhar(); }));
+    botoes.append(botao('Copiar diagnóstico', b => {
+      const x = carregar();
+      const texto = JSON.stringify({ versao: VERSAO, erro: x.erro, temDecimal: x.temDecimal, semana: x.semana, diag: x.diag }, null, 2);
+      if (navigator.clipboard) navigator.clipboard.writeText(texto);
+      b.textContent = 'Copiado ✓';
+    }));
+    botoes.append(botao('Fechar', () => { aberto = false; desenhar(); }));
+    painel.append(botoes);
   }
 
-  // Troca de conversa (o site muda de página sem recarregar)
+  // Troca de conversa (o site muda de página sem recarregar) e o site apagando o selo
   let caminho = '';
   setInterval(() => {
-    if (!raiz) montar();
-    if (location.pathname !== caminho) {
-      caminho = location.pathname;
-      desenhar();
+    try {
+      montar();
+      if (location.pathname !== caminho) {
+        caminho = location.pathname;
+        desenhar();
+      }
+    } catch (e) {
+      console.warn('[medidor-de-uso]', e);
     }
   }, 800);
 
   // Ao abrir o site, lê o total da semana uma vez
   const iniciar = () => {
-    montar();
+    try { montar(); } catch (e) { console.warn('[medidor-de-uso]', e); }
     const org = orgAtual();
     if (org) medir(org, null, 'olhar');
+    else descobrirOrg().then(o => o && medir(o, null, 'olhar'));
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
   else iniciar();
 
   // Atualiza se outra aba mudou os números
   window.addEventListener('storage', e => { if (e.key === CHAVE) desenhar(); });
+  console.info(`[medidor-de-uso] ligado (versão ${VERSAO})`);
 })();
