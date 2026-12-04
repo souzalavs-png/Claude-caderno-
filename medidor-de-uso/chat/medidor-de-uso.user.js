@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Medidor de uso do Claude (Chat)
 // @namespace    medidor-de-uso
-// @version      0.2.0
+// @version      0.3.0
 // @description  Mostra quanto cada conversa do claude.ai gastou do limite semanal, mais uma estimativa de tokens.
 // @match        https://claude.ai/*
 // @run-at       document-start
@@ -19,7 +19,7 @@
   window.__medidorDeUso = true;
 
   // ---------------- ajustes ----------------
-  const VERSAO = '0.2.0';
+  const VERSAO = '0.3.0';
   const CHAVE = 'medidor-de-uso:v1';
   const CHARS_POR_TOKEN = 3.5; // estimativa: o Chat não informa tokens de verdade
   const LEITURAS_POS_RESPOSTA = [1500, 7000]; // ms: o servidor às vezes atualiza o uso com atraso
@@ -380,7 +380,7 @@
     if (c) botoes.append(botao('Zerar esta conversa', () => { const x = carregar(); delete x.convs[conv]; salvar(x); desenhar(); }));
     botoes.append(botao('Copiar diagnóstico', b => {
       const x = carregar();
-      const texto = JSON.stringify({ versao: VERSAO, erro: x.erro, temDecimal: x.temDecimal, semana: x.semana, diag: x.diag }, null, 2);
+      const texto = JSON.stringify({ versao: VERSAO, caminho: location.pathname, resposta: achouCom, erro: x.erro, temDecimal: x.temDecimal, semana: x.semana, diag: x.diag }, null, 2);
       if (navigator.clipboard) navigator.clipboard.writeText(texto);
       b.textContent = 'Copiado ✓';
     }));
@@ -388,11 +388,53 @@
     painel.append(botoes);
   }
 
+  // ---------------- a linha embaixo da última resposta (igual no Code) ----------------
+  const SELETORES_RESPOSTA = [
+    '[data-is-streaming]',
+    '.font-claude-response',
+    '.font-claude-message',
+    '[data-testid="assistant-message"]',
+  ];
+  let achouCom = null;
+  function ultimaResposta() {
+    for (const sel of SELETORES_RESPOSTA) {
+      const todos = document.querySelectorAll(sel);
+      if (todos.length) { achouCom = `${sel} (${todos.length})`; return todos[todos.length - 1]; }
+    }
+    achouCom = 'nenhum';
+    return null;
+  }
+  function linhaNoChat() {
+    const conv = convDaTela();
+    const d = carregar();
+    const c = conv && d.convs[conv];
+    const antiga = document.getElementById('medidor-de-uso-linha');
+    if (!c) { if (antiga) antiga.remove(); return; }
+    const alvo = ultimaResposta();
+    if (!alvo || alvo.getAttribute('data-is-streaming') === 'true') { if (antiga) antiga.remove(); return; }
+    const semanaPct = d.semana ? `${virgula(d.semana.pct, d.temDecimal ? 1 : 0)}%` : null;
+    const texto = `📊 Conversa até agora: ${fmtPct(c.gasto, d)} da semana${c.tokens ? ` · ~${fmtTokens(c.tokens)} tokens` : ''}${semanaPct ? ` · semana toda: ${semanaPct}` : ''}`;
+    let linha = antiga;
+    if (!linha) {
+      linha = el('div', {
+        margin: '10px 0 4px', padding: '8px 12px', borderRadius: '12px', fontSize: '13.5px', lineHeight: '1.4',
+        background: 'rgba(127,127,127,.12)', color: 'inherit', opacity: '.8', width: 'fit-content', maxWidth: '100%',
+        fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
+      });
+      linha.id = 'medidor-de-uso-linha';
+      linha.setAttribute('contenteditable', 'false');
+    }
+    if (linha.textContent !== texto) linha.textContent = texto;
+    // Só anexa no fim da última resposta (não mexe no que o site desenhou)
+    if (linha.parentElement !== alvo || alvo.lastElementChild !== linha) alvo.appendChild(linha);
+  }
+
   // Troca de conversa (o site muda de página sem recarregar) e o site apagando o selo
   let caminho = '';
   setInterval(() => {
     try {
       montar();
+      linhaNoChat();
       if (location.pathname !== caminho) {
         caminho = location.pathname;
         desenhar();
