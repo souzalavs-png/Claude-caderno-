@@ -1,0 +1,6 @@
+{
+  "name": "medidor-de-uso",
+  "version": "0.1.0",
+  "description": "Mostra no fim de cada resposta quanto a sessão já gastou do limite semanal e quantos tokens usou.",
+  "types": "./types/index.d.ts"
+}

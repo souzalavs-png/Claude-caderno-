@@ -1,0 +1,5 @@
+{
+  "name": "caderno",
+  "owner": { "name": "Diva" },
+  "plugins": [{ "name": "medidor-de-uso", "source": "./medidor-de-uso/code-cowork" }]
+}
