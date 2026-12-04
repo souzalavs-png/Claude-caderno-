@@ -81,7 +81,7 @@ ul.avisos li{margin:0 0 8px}
       <button class="copiar" id="copiar-fav" type="button">Copiar código do favorito</button>
       <a class="arraste" id="arraste" href="#">📊 Medidor</a>
     </div>
-    <p class="dica">No computador, dá pra só arrastar o botão preto <b>📊 Medidor</b> para a barra de favoritos.</p>
+    <p class="dica">O botão preto às vezes dá pra arrastar até a barra de favoritos. Se não arrastar, tudo bem: siga o passo 2.</p>
     <div class="reserva" id="reserva-fav">
       <p class="dica">Não copiou? Toque no quadro, selecione tudo e copie:</p>
       <textarea id="texto-fav" readonly></textarea>
@@ -95,9 +95,10 @@ ul.avisos li{margin:0 0 8px}
     <details open id="d-pc">
       <summary>Computador (Chrome ou Edge)</summary>
       <ol>
+        <li>Clique no botão amarelo <b>Copiar código do favorito</b> (ele vira “Copiado ✓”).</li>
         <li>Mostre a barra de favoritos: <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd> (no Mac, <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>).</li>
-        <li>Arraste o botão <b>📊 Medidor</b> para a barra. Pronto.</li>
-        <li>Se não der para arrastar: clique com o botão direito na barra → <b>Adicionar página</b> → nome <b>📊 Medidor</b> → no endereço, cole o código copiado.</li>
+        <li>Clique com o <b>botão direito</b> num espaço vazio da barra → <b>Adicionar página…</b></li>
+        <li>Nome: <b>📊 Medidor</b>. No campo <b>URL</b>, apague o que tiver e cole: <kbd>Ctrl</kbd> + <kbd>V</kbd>. Clique em <b>Salvar</b>.</li>
       </ol>
     </details>
     <details id="d-android">
@@ -166,9 +167,15 @@ ul.avisos li{margin:0 0 8px}
   const textoFav = document.getElementById('texto-fav');
   arraste.href = FAV;
   textoFav.value = FAV;
+  arraste.addEventListener('dragstart', ev => {
+    try {
+      ev.dataTransfer.setData('text/uri-list', FAV);
+      ev.dataTransfer.setData('text/plain', FAV);
+    } catch {}
+  });
   arraste.addEventListener('click', ev => {
     ev.preventDefault();
-    arraste.textContent = 'Arraste para a barra de favoritos';
+    arraste.textContent = 'Não arrastou? Use o botão amarelo';
     setTimeout(() => { arraste.textContent = '📊 Medidor'; }, 2500);
   });
 
